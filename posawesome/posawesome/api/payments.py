@@ -9,10 +9,11 @@ from frappe.utils import nowdate, flt
 from frappe import _
 # from erpnext.accounts.party import get_party_bank_account
 try:
-   	from erpnext.accounts.party import get_party_bank_account
-   except ImportError:
-   	def get_party_bank_account(party_type, party):
-   		return frappe.db.get_value("Bank Account", {"party_type": party_type, "party": party, "is_default": 1})
+    from erpnext.accounts.party import get_party_bank_account
+except ImportError:
+    def get_party_bank_account(party_type, party):
+        return frappe.db.get_value("Bank Account", {"party_type": party_type, "party": party, "is_default": 1})
+		
 from erpnext.accounts.utils import reconcile_against_document
 from erpnext.accounts.doctype.payment_request.payment_request import (
     get_dummy_message,
