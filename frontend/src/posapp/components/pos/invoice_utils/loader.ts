@@ -10,6 +10,82 @@ declare const __: (_text: string, _args?: any[]) => string;
 declare const flt: (_value: unknown, _precision?: number) => number;
 declare const frappe: any;
 
+function resolvePricingRuleName(line: any): string {
+	const preferString = (value: any): string => {
+		if (!value) {
+			return "";
+		}
+		if (typeof value === "string") {
+			const trimmed = value.trim();
+			if (!trimmed) {
+				return "";
+			}
+			if (
+				(trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+				(trimmed.startsWith("{") && trimmed.endsWith("}"))
+			) {
+				try {
+					return preferString(JSON.parse(trimmed));
+				} catch {
+					return trimmed;
+				}
+			}
+			if (trimmed.includes(",")) {
+				return (trimmed.split(",")[0] || "").trim();
+			}
+			return trimmed;
+		}
+		if (Array.isArray(value)) {
+			for (const entry of value) {
+				const resolved = preferString(entry);
+				if (resolved) {
+					return resolved;
+				}
+			}
+			return "";
+		}
+		if (typeof value === "object") {
+			return (
+				value.name ||
+				value.rule ||
+				value.pricing_rule ||
+				value.pricingRule ||
+				""
+			);
+		}
+		return "";
+	};
+
+	return preferString(
+		line?.source_rule || line?.pricing_rule || line?.pricing_rules,
+	);
+}
+
+function markPricingRuleFreeLines(items: any[] = []) {
+	items.forEach((item) => {
+		if (!item || !(item.is_free_item === 1 || item.is_free_item === true || item.is_free_item === "1")) {
+			return;
+		}
+		if (item.auto_free_source) {
+			return;
+		}
+		const ruleName = resolvePricingRuleName(item);
+		if (!ruleName) {
+			return;
+		}
+		const parentRowId =
+			item.parent_row_id ||
+			item.parent_detail_docname ||
+			item.parent_row ||
+			item.parent_docname ||
+			"";
+		item.source_rule = item.source_rule || ruleName;
+		item.auto_free_source = parentRowId
+			? `${ruleName}::${item.item_code}::${parentRowId}`
+			: `${ruleName}::${item.item_code}`;
+	});
+}
+
 /**
  * Loader Utils
  * Handles loading invoice data and fetching customer balance.
@@ -209,6 +285,7 @@ export async function load_invoice(
 	context.posa_offers = data.posa_offers || [];
 	context.items = data.items || [];
 	context.packed_items = data.packed_items || [];
+	markPricingRuleFreeLines(context.items);
 
 	if (data.is_return && data.return_against) {
 		context.items.forEach((item) => {
@@ -237,6 +314,34 @@ export async function load_invoice(
 			}
 			if (!item.original_item_name) {
 				item.original_item_name = item.item_name;
+			}
+
+			// Return rows come back from the backend with a `batch_no` string but
+			// no `batch_no_data`, so the batch column renders blank until the qty
+			// is touched. Seed a single display option (with a positive qty, since
+			// getDisplayableBatchOptions filters out non-positive batches) so the
+			// selected batch shows immediately. Display-only: we deliberately do
+			// NOT call set_batch_qty here — it would refetch item details and could
+			// reset the locked return price.
+			if (
+				data.is_return &&
+				data.return_against &&
+				item.batch_no &&
+				(!Array.isArray(item.batch_no_data) ||
+					item.batch_no_data.length === 0)
+			) {
+				// The cart row's blue "Batch: …" chip is gated on has_batch_no,
+				// which the return payload omits; the item clearly has a batch.
+				if (!item.has_batch_no) item.has_batch_no = 1;
+				const displayQty = Math.abs(flt(item.qty)) || 0;
+				item.batch_no_data = [
+					{
+						batch_no: item.batch_no,
+						batch_qty: displayQty,
+						available_qty: displayQty,
+						expiry_date: item.batch_no_expiry_date || null,
+					},
+				];
 			}
 		});
 
